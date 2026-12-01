@@ -1189,13 +1189,43 @@ def _seg_status(lines):
     return None
 
 
+def _seg_multi(lines):
+    """'매출유형 | 당기 | 전기 | 전전기' 다기간 표(둘째 헤더 행이 '매출액|비율' 반복; 에스엔시스): 첫 금액 열(당기)을 읽는다.
+    합계 행('매 출 총 계')과 3% 이내일 때만. _seg_main 은 마지막 열(가장 오래된 기간)을 읽어 이 표에서 틀린 값을 만들거나 None 이라 모든 파서가 실패했을 때만 쓰는 마지막 폴백."""
+    for i, ln in enumerate(lines[:-1]):
+        if not ln.startswith("|") or "매출유형" not in ln.replace(" ", ""):
+            continue
+        sub = [x.strip() for x in lines[i + 1].strip().strip("|").split("|")]
+        if len(sub) < 4 or len(sub) % 2 or any(x not in ("매출액", "비율") for x in sub) or sub[0] != "매출액":
+            continue
+        cap = next((lines[k] for k in range(i - 1, max(i - 5, -1), -1) if "단위" in lines[k]), "")
+        mult = _unit(cap)
+        if not mult:
+            continue
+        items, total, k = {}, None, i + 2
+        while k < len(lines) and lines[k].startswith("|"):
+            c = [x.strip() for x in lines[k].strip().strip("|").split("|")]
+            k += 1
+            if len(c) != len(sub) + 1:
+                continue
+            amt = _num(c[1])
+            c0 = c[0].replace(" ", "")
+            if c0 in ("합계", "계", "총계", "매출총계", "매출액합계"):
+                total = amt
+            elif amt is not None and c0:
+                items[c[0]] = items.get(c[0], 0) + amt
+        if len(items) >= 2 and total and abs(sum(items.values()) - total) <= total * 0.03:
+            return {k2: v * mult for k2, v in items.items()}
+    return None
+
+
 def seg_from_lines(lines):
     r = _seg_pnt(lines) or _seg_status(lines) or _seg_rowspan(lines) or _seg_pumok(lines) or _seg_entity(lines) or _seg_division(lines) or _seg_subtotal(lines) or _seg_group(lines) or _seg_main(lines)
     if r and any(re.sub(r"\s+", "", k_) in ("별첨", "-") for k_ in r):  # 구체적용도 칸('별첨')을 부문명으로 읽은 경우(상신이디피) 버리고 다른 파서로
         r = None
     if r and len(r) < 2:  # 부문이 1개뿐이라 품목 단위 표가 따로 있을 수 있음(대주전자재료: 부문 '전자재료' 아래 품목·용도 칸 표) → 품목 표를 먼저 시도
         r = _seg_wide(lines) or r
-    return r or _seg_inline(lines) or _seg_product(lines) or _seg_wide(lines) or _seg_types(lines) or _seg_export(lines) or _seg_domexp(lines) or _seg_item(lines) or _seg_svc(lines) or _seg_paren(lines) or _seg_typecat(lines) or _seg_gubun(lines) or _seg_rowtbl(lines)
+    return r or _seg_inline(lines) or _seg_product(lines) or _seg_wide(lines) or _seg_types(lines) or _seg_export(lines) or _seg_domexp(lines) or _seg_item(lines) or _seg_svc(lines) or _seg_paren(lines) or _seg_typecat(lines) or _seg_gubun(lines) or _seg_rowtbl(lines) or _seg_multi(lines)
 
 
 def _seg_item(lines):
@@ -1468,11 +1498,15 @@ def order_series(biz):
         # 헤더 1줄 + 바로 데이터 행(둘째 헤더 '금액|금액|금액' 없음; 산일전기 2025.12 이후)
         one_row = len(b["rows"]) == 2 and "수주총액" in b["rows"][0].replace(" ", "") and "수주잔고" in b["rows"][0].replace(" ", "") \
             and "금액" not in b["rows"][1] and len([v for v in _cellnums(b["rows"][1]) if v is not None]) >= 3
+        # 잔고만 있는 표: '| 제품군 | 품목 | 수주잔고 |' + 합계 행 (수주총액·기납품 열 없음; 에스엔시스). 마지막 열이 수주잔고일 때만.
+        _h0 = [c.strip().replace(" ", "") for c in b["rows"][0].strip().strip("|").split("|")]
+        bal_only = len(b["rows"]) >= 3 and _h0 and _h0[-1] == "수주잔고" and len(_h0) <= 3 \
+            and not any(k_ in sh_ for k_ in ("수주총액", "기납품", "납품", "당기수주", "수량", "통화"))
         if len(b["rows"]) < 3 and not one_hdr and not one_bal and not one_row:
             continue
-        if not ("수주잔고" in sh_ and ("수주총액" in sh_ or "기납품" in sh_ or one_hdr)) and not one_bal:
+        if not ("수주잔고" in sh_ and ("수주총액" in sh_ or "기납품" in sh_ or one_hdr)) and not one_bal and not bal_only:
             continue
-        r0 = 1 if (one_hdr or one_bal or one_row) else 2
+        r0 = 1 if (one_hdr or one_bal or one_row or bal_only) else 2
         unit = ""
         if pb and pb["type"] == "table" and len(pb["rows"]) == 1 and "단위" in pb["rows"][0]:
             unit = re.sub(r"[|\s]+", " ", pb["rows"][0]).strip()
@@ -1495,7 +1529,7 @@ def order_series(biz):
                 amt = [nums[1], nums[3], nums[5]] if len(nums) == 6 else [vals[-5], vals[-3], vals[-1]]
             elif len(nums) >= 3 and len(vals) >= 2:
                 amt = nums[-3:]
-            elif one_bal and len(vals) == 1:
+            elif (one_bal or bal_only) and len(vals) == 1:
                 amt = [None, None, vals[0]]
             else:
                 continue
