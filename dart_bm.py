@@ -74,7 +74,7 @@ CACHE = "cache"
 def cached_corp(query):
     """종목코드 6자리면 캐시된 corp_code 사용 → corpCode.xml(대용량) 다운로드 생략."""
     q = query.strip()
-    if not re.fullmatch(r"\d{6}", q):
+    if not re.fullmatch(r"[0-9A-Z]{6}", q):  # 신규 종목코드는 영문 포함(예: 0008Z0)
         return None
     try:
         return json.load(open(os.path.join(CACHE, "corp_map.json"), encoding="utf-8")).get(q)
@@ -112,9 +112,8 @@ def get_biz(rcept_no):
 def resolve(query, corps):
     listed = [c for c in corps if c["stock_code"]]
     q = query.strip()
-    if re.fullmatch(r"\d{6}", q):
-        hit = [c for c in listed if c["stock_code"] == q]
-    else:
+    hit = [c for c in listed if c["stock_code"] == q] if re.fullmatch(r"[0-9A-Z]{6}", q) else []
+    if not hit:
         hit = [c for c in listed if c["corp_name"] == q]
         if not hit:
             hit = [c for c in listed if q in c["corp_name"]]
