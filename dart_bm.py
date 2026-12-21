@@ -727,6 +727,46 @@ def _seg_rowspan(lines):
     return None
 
 
+def _seg_pm_desc(lines):
+    """'품 목 | 매출액 | 제품설명' + 연도 행 + (첫 행 [품목, 금액×N, 설명] / 이어지는 행 [금액×N, 설명]) 표(명신산업).
+    부문명은 마지막 칸(제품설명)을 쓰고(notes.seg_alias 로 정리), 값은 첫 숫자 칸(당기). 합계와 3% 이내일 때만."""
+    for i, ln in enumerate(lines):
+        if not ln.startswith("|") or i + 3 >= len(lines):
+            continue
+        hdr = [c.strip().replace(" ", "") for c in ln.strip().strip("|").split("|")]
+        if hdr != ["품목", "매출액", "제품설명"]:
+            continue
+        yrs = [c for c in lines[i + 1].strip().strip("|").split("|") if c.strip()]
+        ny = len(yrs)
+        if ny < 1:
+            continue
+        cap = next((lines[k] for k in range(i - 1, max(i - 6, -1), -1) if "단위" in lines[k]), "")
+        mult = _unit(cap)
+        if not mult:
+            continue
+        items, total, k = {}, None, i + 2
+        while k < len(lines) and lines[k].startswith("|"):
+            c = [x.strip() for x in lines[k].strip().strip("|").split("|")]
+            k += 1
+            nm0 = c[0].replace(" ", "") if c else ""
+            if nm0 in ("합계", "계", "총계") and len(c) >= 2:
+                total = _num(c[1])
+                continue
+            if len(c) == ny + 2:  # [품목, 금액×N, 설명]
+                vals, nm = c[1:1 + ny], c[-1]
+            elif len(c) == ny + 1:  # [금액×N, 설명] (품목 칸 병합)
+                vals, nm = c[:ny], c[-1]
+            else:
+                continue
+            amt = _num(vals[0])
+            if amt is None or not nm or nm in ("-", "별첨"):
+                continue
+            items[nm] = items.get(nm, 0) + amt
+        if len(items) >= 2 and total and abs(sum(items.values()) - total) <= total * 0.03:
+            return {k2: v * mult for k2, v in items.items()}
+    return None
+
+
 def _seg_division(lines):
     """'사업부문 | 회사명 | 매출유형 | 품목 | 구분(수출/내수/소계) | 당기 | 전기 ...' 매출실적 표(아모텍): 부문(…부문)별로
     매출유형 묶음마다 '소계' 행을 쓰고(없으면 수출+내수 합), 부문 합계를 낸다. 합계 행과 3% 이내이고 부문 2개 이상일 때만."""
@@ -1219,7 +1259,7 @@ def _seg_multi(lines):
 
 
 def seg_from_lines(lines):
-    r = _seg_pnt(lines) or _seg_status(lines) or _seg_rowspan(lines) or _seg_pumok(lines) or _seg_entity(lines) or _seg_division(lines) or _seg_subtotal(lines) or _seg_group(lines) or _seg_main(lines)
+    r = _seg_pnt(lines) or _seg_status(lines) or _seg_rowspan(lines) or _seg_pm_desc(lines) or _seg_pumok(lines) or _seg_entity(lines) or _seg_division(lines) or _seg_subtotal(lines) or _seg_group(lines) or _seg_main(lines)
     if r and any(re.sub(r"\s+", "", k_) in ("별첨", "-") for k_ in r):  # 구체적용도 칸('별첨')을 부문명으로 읽은 경우(상신이디피) 버리고 다른 파서로
         r = None
     if r and len(r) < 2:  # 부문이 1개뿐이라 품목 단위 표가 따로 있을 수 있음(대주전자재료: 부문 '전자재료' 아래 품목·용도 칸 표) → 품목 표를 먼저 시도
