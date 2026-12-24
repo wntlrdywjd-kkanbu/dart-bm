@@ -1258,8 +1258,46 @@ def _seg_multi(lines):
     return None
 
 
+def _seg_ptype(lines):
+    """'사업부문 | 품목 | 타입별 | 구체적 용도 | 매출액 | 비율' 표(오이솔루션): 첫 행만 사업부문 칸이 있는 rowspan 구조. 품목별(모듈·소자·상품·용역) 금액, 합계와 3% 이내일 때만."""
+    ctx = ""
+    for b in split_blocks(lines):
+        if b["type"] == "text":
+            ctx = b["text"]
+            continue
+        rows = b["rows"]
+        if len(rows) == 1 and "단위" in rows[0]:
+            ctx += " " + rows[0]
+            continue
+        cap = ctx + " " + (b.get("caption") or "")
+        ctx = ""
+        head = rows[0].replace(" ", "")
+        if not ("사업부문" in head and "품목" in head and "타입별" in head and "매출액" in head):
+            continue
+        mu = re.search(r"단위\s*[:：]?\s*(백만원|천원|원)", cap)
+        mult = {"백만원": 1e6, "천원": 1e3, "원": 1.0}[mu.group(1)] if mu else 1e6
+        ncol = len([x for x in rows[0].strip().strip("|").split("|")])
+        items, total = {}, None
+        for r in rows[1:]:
+            c = [x.strip() for x in r.strip().strip("|").split("|")]
+            nums = [i for i, x in enumerate(c) if re.match(r"^\(?-?[\d,]+(\.\d+)?\)?$", x)]
+            if not nums:
+                continue
+            v = _num(c[nums[0]])
+            nm = re.sub(r"&cr|\s+", "", c[0])
+            if nm in ("합계", "총계", "계"):
+                total = v
+                break
+            nm = re.sub(r"&cr|\s+", " ", c[1] if len(c) >= ncol else c[0]).strip()
+            if v is not None:
+                items[nm] = items.get(nm, 0) + v
+        if total and len(items) >= 2 and abs(sum(items.values()) - total) <= abs(total) * 0.03:
+            return {k: v * mult for k, v in items.items()}
+    return None
+
+
 def seg_from_lines(lines):
-    r = _seg_pnt(lines) or _seg_status(lines) or _seg_rowspan(lines) or _seg_pm_desc(lines) or _seg_pumok(lines) or _seg_entity(lines) or _seg_division(lines) or _seg_subtotal(lines) or _seg_group(lines) or _seg_main(lines)
+    r = _seg_ptype(lines) or _seg_pnt(lines) or _seg_status(lines) or _seg_rowspan(lines) or _seg_pm_desc(lines) or _seg_pumok(lines) or _seg_entity(lines) or _seg_division(lines) or _seg_subtotal(lines) or _seg_group(lines) or _seg_main(lines)
     if r and any(re.sub(r"\s+", "", k_) in ("별첨", "-") for k_ in r):  # 구체적용도 칸('별첨')을 부문명으로 읽은 경우(상신이디피) 버리고 다른 파서로
         r = None
     if r and len(r) < 2:  # 부문이 1개뿐이라 품목 단위 표가 따로 있을 수 있음(대주전자재료: 부문 '전자재료' 아래 품목·용도 칸 표) → 품목 표를 먼저 시도
