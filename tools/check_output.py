@@ -46,6 +46,7 @@ if _bb:  # bm 통합 섹션이 있으면 개요를 대체: 소제목 5+, 문단 
             chk(bool(_last) and _last[-1].lstrip("*").startswith("입증되지 않은 부분"), "해자 섹션 마지막 항목이 '입증되지 않은 부분'")
     chk(sum(b.get("t") in ("table", "flow") for b in _bb) >= 3, f"bm 표·도식 {sum(b.get('t') in ('table','flow') for b in _bb)}개(>=3)")
     chk(len(n.get("issues") or []) >= 3, f"issues {len(n.get('issues') or [])}개(>=3)")
+    chk(all(i.get("t") and i.get("ev") and i.get("next") for i in n.get("issues") or []), "issues 항목 키 t·ev·next 모두 채움(다음에 볼 것은 'next', 'q' 아님)")
 else:
     chk(len(n.get("overview", [])) >= 5, f"overview {len(n.get('overview',[]))}문단(>=5)")
 hide = set(n.get("hide") or [])
