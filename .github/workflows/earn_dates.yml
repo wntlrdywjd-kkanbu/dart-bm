@@ -5,7 +5,7 @@ on:
       from: {description: "시작일 YYYYMMDD", required: true, default: "20260101"}
       to: {description: "끝일 YYYYMMDD", required: true, default: "20261224"}
 permissions:
-  contents: read
+  contents: write
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -21,5 +21,14 @@ jobs:
           F: ${{ inputs.from }}
           T: ${{ inputs.to }}
         run: python earn_dates.py "$F" "$T" earn_dates.json
-      - uses: actions/upload-artifact@v4
-        with: {name: earn_dates, path: earn_dates.json, retention-days: 14}
+      - name: 저장
+        run: |
+          gzip -9 -n -c earn_dates.json > fin_q/earn_dates.json.gz
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add fin_q/earn_dates.json.gz
+          git diff --cached --quiet || git commit -m "earn_dates: 실적 공시일 $F~$T"
+          for i in 1 2 3; do git pull --rebase && git push && break; sleep 5; done
+        env:
+          F: ${{ inputs.from }}
+          T: ${{ inputs.to }}
