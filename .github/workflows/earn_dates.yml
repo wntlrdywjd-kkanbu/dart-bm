@@ -1,0 +1,25 @@
+name: earn_dates
+on:
+  workflow_dispatch:
+    inputs:
+      from: {description: "시작일 YYYYMMDD", required: true, default: "20260101"}
+      to: {description: "끝일 YYYYMMDD", required: true, default: "20261224"}
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests
+      - name: 실적 공시일 수집
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          F: ${{ inputs.from }}
+          T: ${{ inputs.to }}
+        run: python earn_dates.py "$F" "$T" earn_dates.json
+      - uses: actions/upload-artifact@v4
+        with: {name: earn_dates, path: earn_dates.json, retention-days: 14}
