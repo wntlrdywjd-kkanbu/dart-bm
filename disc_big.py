@@ -12,24 +12,20 @@ BODY = re.compile(r"타법인.{0,12}(취득|양수)|기술이전|기술수출|�
 
 
 def listing(a):
-    b = datetime.datetime.strptime(a.bgn, "%Y%m%d").date(); end = datetime.date.today(); out, n = {}, 0
-    while b <= end:
-        e = min(b + datetime.timedelta(days=88), end)
-        for ty in ("I001", "B001", "I002"):
-            page = 1
-            while True:
-                n += 1; j = D.get_json("list.json", bgn_de=b.strftime("%Y%m%d"), end_de=e.strftime("%Y%m%d"), pblntf_detail_ty=ty, page_no=page, page_count=100)
-                if j.get("status") != "000":
-                    print(b, ty, page, j.get("status"), j.get("message")); break
-                for x in j["list"]:
+    """석 달씩 나눠 첫 쪽으로 쪽수를 알아낸 뒤 나머지 쪽을 여러 개 동시에 받음. 석 달마다 저장, 다시 돌리면 저장된 날짜 뒤부터."""
+    old = load(LF); out = {x[3]: x for x in old} if old else {}; done = max((x[0] for x in out.values()), default=""); b = datetime.datetime.strptime(a.bgn, "%Y%m%d").date(); end = datetime.date.today(); n = 0; t0 = time.time()
+    if done:
+        b = datetime.datetime.strptime(done, "%Y%m%d").date()
+    def one(q):
+        return D.get_json("list.json", bgn_de=q[0], end_de=q[1], pblntf_detail_ty=q[2], page_no=q[3], page_count=100)
+    with cf.ThreadPoolExecutor(6) as ex:
+        while b <= end:
+            e = min(b + datetime.timedelta(days=88), end); f = [b.strftime("%Y%m%d"), e.strftime("%Y%m%d")]; h = list(ex.map(one, [(*f, ty, 1) for ty in ("I001", "B001")])); q = [(*f, ty, p) for ty, j in zip(("I001", "B001"), h) for p in range(2, int(j.get("total_page", 1) or 1) + 1)]; n += 2 + len(q)
+            for j in h + list(ex.map(one, q)):
+                for x in j.get("list") or []:
                     if x.get("stock_code") and x.get("corp_cls") in ("Y", "K") and KEEP.search(x["report_nm"].replace(" ", "")):
                         out[x["rcept_no"]] = [x["rcept_dt"], x["stock_code"], x["corp_name"], x["rcept_no"], " ".join(x["report_nm"].split())]
-                if page >= int(j.get("total_page", 1) or 1):
-                    break
-                page += 1
-            print(b, e, ty, "쪽", page, "모음", len(out), "호출", n, flush=True)
-        b = e + datetime.timedelta(days=1)
-    save(LF, sorted(out.values()))
+            save(LF, sorted(out.values())); print(b, e, "모음", len(out), "호출", n, round((time.time() - t0) / 60, 1), "분", flush=True); b = e + datetime.timedelta(days=1)
 
 
 def body(a):
@@ -44,7 +40,7 @@ def body(a):
             if "020" in str(e):
                 raise
             return x[3], ["ERR " + str(e)[:80]]
-    with cf.ThreadPoolExecutor(4) as ex:
+    with cf.ThreadPoolExecutor(6) as ex:
         for k, (no, t) in enumerate(ex.map(one, todo), 1):
             if t is not None:
                 B[no] = t
