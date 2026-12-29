@@ -1,0 +1,51 @@
+name: disc_daily
+
+on:
+  schedule:
+    - cron: "20 10 * * 1-5"   # 평일 19:20 KST. 20:40 보드 업데이트 전에 끝나게
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "며칠 전까지 볼지(처음 채우기 470)"
+        required: false
+        default: "10"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: disc-daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 공급계약 체결 공시 모으기
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          DAYS: ${{ inputs.days }}
+        run: python disc_daily.py --days "${DAYS:-10}"
+      - name: 결과 커밋
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add disc/orders.json.gz
+          git diff --cached --quiet && exit 0
+          git commit -m "disc_daily: 공급계약 체결 공시"
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
