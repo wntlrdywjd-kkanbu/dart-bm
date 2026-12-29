@@ -1,0 +1,61 @@
+name: disc_bulk
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_calls:
+        description: "이번 실행 DART 호출 상한(일일 한도 20,000 안쪽)"
+        required: false
+        default: "12000"
+      max_minutes:
+        description: "시간 예산(분). 넘기면 저장하고 멈춤 → 다시 실행하면 이어받음"
+        required: false
+        default: "80"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: disc-bulk
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: 공급계약·최대주주 지분율 수집
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          MAXC: ${{ inputs.max_calls }}
+          MAXM: ${{ inputs.max_minutes }}
+        run: |
+          python disc_bulk.py --max-calls "${MAXC:-12000}" --max-minutes "${MAXM:-80}" 2>&1 | tee disc/last_run.log
+          exit ${PIPESTATUS[0]}
+
+      - name: 결과 커밋
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add disc
+          git diff --cached --quiet && exit 0
+          git commit -m "disc_bulk: 공급계약·최대주주 지분율"
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
